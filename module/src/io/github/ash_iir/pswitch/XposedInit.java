@@ -92,6 +92,7 @@ public class XposedInit extends XposedModule {
 
         hookApplication();
         hookClassLoader();
+        hookSelfUpdate();
         tryInstall(packageLoader, "packageReady");
         tryInstall(Thread.currentThread().getContextClassLoader(), "thread");
     }
@@ -111,6 +112,10 @@ public class XposedInit extends XposedModule {
                                 registerReceivers(appContext);
                                 tryInstall(appContext.getClassLoader(), "application");
                                 tryInstall(packageLoader, "packageReady");
+                                if (hooked && !accountsSent) {
+                                    accountsSent = true;
+                                    sendAccounts(appContext);
+                                }
                             }
                             return result;
                         }
@@ -118,6 +123,72 @@ public class XposedInit extends XposedModule {
             logI("hooked Application.onCreate");
         } catch (Throwable t) {
             logE("Application hook failed: " + t);
+        }
+    }
+
+    /**
+     * The hooks match one obfuscated Play Store build only, so stop Play Store
+     * from silently updating itself while PSwitch is active. Any install session
+     * Play Store opens for its own package fails with an IOException; installs of
+     * other apps are untouched. Turned off by "blockUpdates=false" in the app.
+     */
+    private void hookSelfUpdate() {
+        final java.util.Map<Object, Boolean> selfParams =
+                java.util.Collections.synchronizedMap(new java.util.WeakHashMap<Object, Boolean>());
+        try {
+            final Class<?> sp = Class.forName("android.content.pm.PackageInstaller$SessionParams");
+            hookMethod(sp.getDeclaredMethod("setAppPackageName", String.class))
+                    .intercept(new Hooker() {
+                        @Override
+                        public Object intercept(Chain chain) throws Throwable {
+                            if (VENDING.equals(chain.getArg(0)))
+                                selfParams.put(chain.getThisObject(), Boolean.TRUE);
+                            return chain.proceed();
+                        }
+                    });
+            final Class<?> pi = Class.forName("android.content.pm.PackageInstaller");
+            hookMethod(pi.getDeclaredMethod("createSession", sp)).intercept(new Hooker() {
+                @Override
+                public Object intercept(Chain chain) throws Throwable {
+                    Object params = chain.getArg(0);
+                    boolean self = params != null && selfParams.containsKey(params);
+                    if (!self && params != null) {
+                        try {
+                            Field f = sp.getDeclaredField("appPackageName");
+                            f.setAccessible(true);
+                            self = VENDING.equals(f.get(params));
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    if (self && blockUpdates()) {
+                        logI("blocked Play Store self-update session");
+                        throw new java.io.IOException("PSwitch: Play Store self-update blocked");
+                    }
+                    return chain.proceed();
+                }
+            });
+            logI("self-update guard installed");
+        } catch (Throwable t) {
+            logW("self-update guard failed: " + t);
+        }
+    }
+
+    private static boolean blockUpdates() {
+        if (appContext == null)
+            return true;
+        try {
+            android.database.Cursor c = appContext.getContentResolver()
+                    .query(PROVIDER_URI, null, null, null, null);
+            if (c == null)
+                return true;
+            try {
+                int i = c.getColumnIndex("block");
+                return !(c.moveToFirst() && i >= 0 && c.getInt(i) == 0);
+            } finally {
+                c.close();
+            }
+        } catch (Throwable t) {
+            return true;
         }
     }
 
@@ -394,10 +465,18 @@ public class XposedInit extends XposedModule {
         }
         Intent out = new Intent(ACTION_ACCOUNTS);
         out.setPackage(APP_PACKAGE);
+        out.addFlags(32); // FLAG_INCLUDE_STOPPED_PACKAGES: reach the app even before first launch
         out.putExtra("accounts", names.toArray(new String[names.size()]));
         String current = readTarget();
         if (current != null)
             out.putExtra("current", current);
+        if (hooked) {
+            try {
+                out.putExtra("playVersion",
+                        ctx.getPackageManager().getPackageInfo(VENDING, 0).versionName);
+            } catch (Throwable ignored) {
+            }
+        }
         ctx.sendBroadcast(out);
         logI("sent " + names.size() + " accounts to app");
     }

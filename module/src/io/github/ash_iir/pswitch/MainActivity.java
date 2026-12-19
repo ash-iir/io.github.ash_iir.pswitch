@@ -37,6 +37,10 @@ public class MainActivity extends Activity {
     private final List<String> emails = new ArrayList<String>();
     private ArrayAdapter<String> adapter;
     private TextView status;
+    private TextView playInfo;
+    private Button installPlay;
+    private volatile boolean installing;
+    private String hookSeenOn;
     private String current;
     private boolean receiverRegistered;
 
@@ -50,6 +54,8 @@ public class MainActivity extends Activity {
                     if (s != null && s.indexOf('@') > 0 && !emails.contains(s))
                         emails.add(s);
             }
+            if (intent.getStringExtra("playVersion") != null)
+                hookSeenOn = intent.getStringExtra("playVersion");
             String fromHook = intent.getStringExtra("current");
             if (fromHook != null && getSharedPreferences(PREFS, 0).getString("target", null) == null)
                 current = fromHook;
@@ -80,6 +86,19 @@ public class MainActivity extends Activity {
             public void onClick(View v) {
                 refresh();
                 Toast.makeText(MainActivity.this, "List refreshed", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        playInfo = new TextView(this);
+        playInfo.setTextSize(13);
+        playInfo.setPadding(24, 4, 24, 4);
+
+        installPlay = new Button(this);
+        installPlay.setText("Install compatible Play Store (root)");
+        installPlay.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                installCompatiblePlay();
             }
         });
 
@@ -114,6 +133,10 @@ public class MainActivity extends Activity {
         root.setFitsSystemWindows(true);
         root.addView(status);
         root.addView(hint);
+        root.addView(playInfo);
+        root.addView(installPlay, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
         // Button above the list so it never hides behind the navigation bar.
         root.addView(refresh, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -212,6 +235,8 @@ public class MainActivity extends Activity {
             emails.addAll(found);
         }
 
+        updatePlayInfo(null);
+
         Intent req = new Intent(ACTION_REQUEST);
         req.setPackage(VENDING);
         sendBroadcast(req);
@@ -234,6 +259,72 @@ public class MainActivity extends Activity {
         adapter.clear();
         adapter.addAll(display);
         adapter.notifyDataSetChanged();
+        updatePlayInfo(null);
+    }
+
+    /** Play Store version line + whether the hooks can work on it. */
+    private void updatePlayInfo(String extra) {
+        if (installing && extra == null)
+            return;
+        String v = PlayInstaller.installedVersion(this);
+        boolean ok = PlayInstaller.isCompatible(v);
+        SharedPreferences sp = getSharedPreferences(PREFS, 0);
+        long hookedAt = sp.getLong("hookedAt", 0);
+        String hookedOn = sp.getString("hookedOn", null);
+        boolean hookLive = v != null && (v.equals(hookSeenOn)
+                || (hookedAt > 0 && v.equals(hookedOn)));
+        StringBuilder sb = new StringBuilder();
+        sb.append("Play Store: ").append(v == null ? "not installed" : v);
+        sb.append(ok ? "\n✓ Compatible with PSwitch hooks"
+                : "\n✗ Not compatible. PSwitch needs Play Store "
+                        + PlayInstaller.COMPATIBLE_NAME + " (tap the button below).");
+        if (ok)
+            sb.append(hookLive ? "\nHooks: active" : "\nHooks: not confirmed yet (open Play Store once)");
+        if (extra != null)
+            sb.append("\n").append(extra);
+        playInfo.setText(sb.toString());
+        playInfo.setTextColor(ok ? 0xFF0B8043 : 0xFFB3261E);
+        installPlay.setEnabled(!installing);
+        installPlay.setText(ok ? "Restart Play Store (root)" : "Install compatible Play Store (root)");
+    }
+
+    private void installCompatiblePlay() {
+        if (installing)
+            return;
+        installing = true;
+        installPlay.setEnabled(false);
+        final PlayInstaller.Progress progress = new PlayInstaller.Progress() {
+            @Override
+            public void step(final String msg) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        playInfo.setText(msg);
+                        playInfo.setTextColor(0xFF444444);
+                    }
+                });
+            }
+        };
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                String result;
+                try {
+                    result = PlayInstaller.installCompatible(MainActivity.this, progress);
+                } catch (Throwable t) {
+                    result = "✗ " + t.getMessage();
+                }
+                final String r = result;
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        installing = false;
+                        updatePlayInfo(r);
+                        Toast.makeText(MainActivity.this, r, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }, "pswitch-install").start();
     }
 
     private void apply(String email) {

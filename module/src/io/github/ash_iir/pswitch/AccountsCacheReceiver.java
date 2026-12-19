@@ -15,14 +15,19 @@ public class AccountsCacheReceiver extends BroadcastReceiver {
     @Override
     public void onReceive(Context context, Intent intent) {
         String[] arr = intent.getStringArrayExtra("accounts");
-        if (arr == null || arr.length == 0)
-            return;
-        Set<String> names = new HashSet<String>(Arrays.asList(arr));
         SharedPreferences.Editor e = context.getSharedPreferences("pswitch", 0).edit();
-        e.putStringSet("accounts", names);
+        if (arr != null && arr.length > 0) {
+            Set<String> names = new HashSet<String>(Arrays.asList(arr));
+            e.putStringSet("accounts", names);
+        }
         String current = intent.getStringExtra("current");
         if (current != null)
             e.putString("hookCurrent", current);
+        String playVersion = intent.getStringExtra("playVersion");
+        if (playVersion != null) {
+            e.putString("hookedOn", playVersion);
+            e.putLong("hookedAt", System.currentTimeMillis());
+        }
         e.apply();
     }
 }

@@ -15,6 +15,32 @@ broadcast applies changes instantly to a running Play Store process.
 - Xposed API: 102 (modern libxposed API, no legacy `de.robv` bridge)
 - Android: 8.0 (API 26) or newer
 
+## Compatible Play Store version
+
+The hooks target obfuscated Play Store classes (`poc`, `wfm`, `szf`, `sky`, `sxk`, `tct`).
+Those names change with every Play Store build, so PSwitch only works on:
+
+**Google Play Store 54.3.07** (build `1022292552`, released 2026-11-18;
+Android 14+ variant `54.3.07-34`, versionCode `85430740`).
+
+Play Store 55.x and the factory 52.1.26 do **not** match: on them the hooks never install and
+the account does not switch.
+
+### One-tap fix (root)
+
+PSwitch shows the installed Play Store version and whether it is compatible. On a rooted
+device tap **Install compatible Play Store (root)**: it downloads the unmodified,
+Google-signed 54.3.07-34 APK from this repo's `play-54.3.07` branch, checks its SHA-256
+(`b3ff9713028d7c9a9a9a2ed04f639c207f15e7eb05b1e1d5b157714f687dd7bc`), installs it with
+`pm install -r -d` (falls back to `pm uninstall-system-updates` + install), and starts
+Play Store. Grant PSwitch root in KernelSU / Magisk the first time.
+
+### Self-update guard
+
+While PSwitch is enabled, the module refuses install sessions that Play Store opens for
+its own package, so Play Store cannot silently update itself past 54.3.07. Installs and
+updates of other apps are untouched.
+
 ## Install
 
 1. Install the APK from this repository's Releases.
@@ -26,8 +52,9 @@ broadcast applies changes instantly to a running Play Store process.
 
 ## Privacy
 
-The account list and the chosen account stay on the device. Nothing is uploaded and the
-module requests no network permission.
+The account list and the chosen account stay on the device. Nothing is uploaded. The
+`INTERNET` permission is used only by the root button to download the compatible Play
+Store APK from GitHub.
 
 ## Build
 
@@ -35,7 +62,8 @@ module requests no network permission.
 the compile-only `libxposed:api:102.0.0` classes automatically:
 
 ```sh
-bash build.sh
+bash build.sh                 # Termux on the phone
+TOOLS=/path/to/tools bash build-sandbox.sh   # Linux, see the script header
 ```
 
 The signed APK is written to `PSwitch.apk`. Signing is done with `apksigner` **after**

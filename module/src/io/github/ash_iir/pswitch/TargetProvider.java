@@ -22,8 +22,9 @@ public class TargetProvider extends ContentProvider {
     public Cursor query(Uri uri, String[] projection, String selection,
                         String[] selectionArgs, String sortOrder) {
         SharedPreferences p = getContext().getSharedPreferences("pswitch", 0);
-        MatrixCursor c = new MatrixCursor(new String[]{"email", "version"});
-        c.addRow(new Object[]{p.getString("target", null), p.getLong("version", 0)});
+        MatrixCursor c = new MatrixCursor(new String[]{"email", "version", "block"});
+        c.addRow(new Object[]{p.getString("target", null), p.getLong("version", 0),
+                p.getBoolean("blockUpdates", true) ? 1 : 0});
         return c;
     }
 
